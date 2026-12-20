@@ -7,17 +7,43 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="layout">
+<!-- Login screen -->
+<div id="loginScreen" class="login-screen">
+  <div class="login-card">
+    <h1>🎓 Student Management System</h1>
+    <p class="subtitle">Login to continue</p>
+    <div class="login-tabs">
+      <button type="button" id="tabAdmin" class="login-tab active">👨‍💼 Admin</button>
+      <button type="button" id="tabStudent" class="login-tab">🧑‍🎓 Student</button>
+    </div>
+    <form id="loginForm" class="form column">
+      <label><span id="loginUserLabel">Username</span>
+        <input id="loginUser" placeholder="admin" required autocomplete="username">
+      </label>
+      <label>Password
+        <input id="loginPassword" type="password" placeholder="Password" required autocomplete="current-password">
+      </label>
+      <button type="submit" id="loginBtn">Login</button>
+      <p id="loginError" class="login-error" hidden></p>
+    </form>
+    <p class="hint" id="loginHint">Admin default: admin / admin123</p>
+  </div>
+</div>
+
+<div class="layout" id="appLayout" hidden>
   <aside class="sidebar">
     <h1>🎓 <span id="instituteName">My Institute</span></h1>
     <p class="subtitle">Student Management System</p>
     <nav>
-      <button class="nav-btn active" data-page="dashboard">📊 Dashboard</button>
-      <button class="nav-btn" data-page="students">👥 Students</button>
-      <button class="nav-btn" data-page="attendance">✅ Attendance</button>
-      <button class="nav-btn" data-page="marks">📝 Marks</button>
-      <button class="nav-btn" data-page="settings">⚙️ Settings</button>
+      <button class="nav-btn active" data-page="dashboard" data-role="admin">📊 Dashboard</button>
+      <button class="nav-btn" data-page="students" data-role="admin">👥 Students</button>
+      <button class="nav-btn" data-page="attendance" data-role="admin">✅ Attendance</button>
+      <button class="nav-btn" data-page="marks" data-role="admin">📝 Marks</button>
+      <button class="nav-btn" data-page="settings" data-role="admin">⚙️ Settings</button>
+      <button class="nav-btn" data-page="profile" data-role="student">👤 My Profile</button>
     </nav>
+    <p class="user-info" id="userInfo"></p>
+    <button id="logoutBtn" class="logout-btn">🚪 Logout</button>
     <p class="credit">By Priyanshu Kumar<br><span id="academicYear"></span></p>
   </aside>
 
@@ -43,6 +69,7 @@
         <input id="email" type="email" placeholder="Email" required>
         <input id="course" placeholder="Course (e.g. B.Tech IT)" required>
         <input id="phone" placeholder="Phone (optional)">
+        <input id="studentPassword" type="password" placeholder="Student password (blank = roll number)">
         <button type="submit" id="submitBtn">Add Student</button>
         <button type="button" id="cancelEdit" class="secondary" hidden>Cancel Edit</button>
       </form>
@@ -108,9 +135,31 @@
             <option value="dark">Dark</option>
           </select>
         </label>
+        <label>Change Admin Password
+          <input id="setAdminPassword" type="password" placeholder="New admin password (blank = no change)">
+        </label>
         <button type="submit">Save Settings</button>
       </form>
       <p class="hint">Settings are saved and applied immediately.</p>
+    </section>
+
+    <!-- My Profile (student view) -->
+    <section id="page-profile" class="page">
+      <h2>👤 My Profile</h2>
+      <div class="card profile-card" id="profileDetails"></div>
+      <div class="cards" style="margin-top:16px">
+        <div class="card"><h3 id="myPresent">0</h3><p>Days Present ✅</p></div>
+        <div class="card"><h3 id="myAbsent">0</h3><p>Days Absent ❌</p></div>
+        <div class="card"><h3 id="myAttendancePct">-</h3><p>Attendance %</p></div>
+      </div>
+      <h2 style="margin-top:24px">📝 My Marks</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Subject</th><th>Marks</th><th>%</th></tr></thead>
+          <tbody id="myMarksTable"></tbody>
+        </table>
+      </div>
+      <p id="myMarksEmpty" class="hint" hidden>No marks records yet.</p>
     </section>
   </main>
 </div>

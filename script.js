@@ -5,6 +5,8 @@
 const $ = (id) => document.getElementById(id);
 let students = [];
 let apiAvailable = null;
+let session = null; // {token, role, student?}
+try { session = JSON.parse(sessionStorage.getItem("sms_session")); } catch { session = null; }
 
 function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, (c) => ({
@@ -20,10 +22,9 @@ function toast(msg) {
 }
 
 async function api(path, options = {}) {
-  const res = await fetch(path, {
-    headers: { "Content-Type": "application/json" },
-    ...options,
-  });
+  const headers = { "Content-Type": "application/json" };
+  if (session && session.token) headers["Authorization"] = "Bearer " + session.token;
+  const res = await fetch(path, { ...options, headers });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || "Something went wrong");
   return data;
@@ -49,6 +50,128 @@ async function checkApi() {
   return apiAvailable;
 }
 
+
+// ---------- Login / Logout ----------
+let loginRole = "admin";
+
+function setLoginRole(role) {
+  loginRole = role;
+  $("tabAdmin").classList.toggle("active", role === "admin");
+  $("tabStudent").classList.toggle("active", role === "student");
+  $("loginUserLabel").textContent = role === "admin" ? "Username" : "Roll Number";
+  $("loginUser").placeholder = role === "admin" ? "admin" : "Your roll number";
+  $("loginHint").textContent = role === "admin"
+    ? "Admin default: admin / admin123"
+    : "Student: roll number + password (default password = roll number)";
+  $("loginError").hidden = true;
+}
+$("tabAdmin").addEventListener("click", () => setLoginRole("admin"));
+$("tabStudent").addEventListener("click", () => setLoginRole("student"));
+
+$("loginForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const user = $("loginUser").value.trim();
+  const password = $("loginPassword").value;
+  try {
+    if (await checkApi()) {
+      const body = loginRole === "admin"
+        ? { role: "admin", username: user, password }
+        : { role: "student", roll: user, password };
+      session = await api("/api/login", { method: "POST", body: JSON.stringify(body) });
+    } else {
+      // Demo mode login (localStorage)
+      if (loginRole === "admin") {
+        const adminPassword = LS.get("admin_password", "admin123");
+        if (user !== "admin" || password !== adminPassword)
+          throw new Error("Invalid admin username or password");
+        session = { token: "demo-admin", role: "admin" };
+      } else {
+        const all = LS.get("students", []);
+        const student = all.find((x) => x.roll === user);
+        const expected = student ? (student.password || student.roll) : null;
+        if (!student || password !== expected)
+          throw new Error("Invalid roll number or password");
+        const { password: _pw, ...safe } = student;
+        session = { token: "demo-student", role: "student", student: safe };
+      }
+    }
+    sessionStorage.setItem("sms_session", JSON.stringify(session));
+    $("loginPassword").value = "";
+    await enterApp();
+  } catch (err) {
+    $("loginError").textContent = "⚠️ " + err.message;
+    $("loginError").hidden = false;
+  }
+});
+
+$("logoutBtn").addEventListener("click", () => {
+  session = null;
+  sessionStorage.removeItem("sms_session");
+  $("appLayout").hidden = true;
+  $("loginScreen").hidden = false;
+  toast("Logged out 👋");
+});
+
+function showPage(page) {
+  document.querySelectorAll(".nav-btn").forEach((b) =>
+    b.classList.toggle("active", b.dataset.page === page));
+  document.querySelectorAll(".page").forEach((p) =>
+    p.classList.toggle("active", p.id === "page-" + page));
+}
+
+async function enterApp() {
+  $("loginScreen").hidden = true;
+  $("appLayout").hidden = false;
+  const isAdmin = session.role === "admin";
+  document.querySelectorAll(".nav-btn").forEach((b) => {
+    b.style.display = b.dataset.role === session.role ? "" : "none";
+  });
+  $("userInfo").textContent = isAdmin
+    ? "👨‍💼 Logged in as Admin"
+    : `🧑‍🎓 ${session.student ? session.student.name : "Student"}`;
+  await loadSettings();
+  if (isAdmin) {
+    showPage("dashboard");
+    await loadStudents();
+    await loadStats();
+  } else {
+    showPage("profile");
+    await loadMyProfile();
+  }
+}
+
+async function loadMyProfile() {
+  let data;
+  if (await checkApi()) {
+    data = await api("/api/me");
+  } else {
+    const me = session.student;
+    const marks = LS.get("marks", []).filter((m) => m.student_id === me.id);
+    let present = 0, absent = 0;
+    Object.values(LS.get("attendance", {})).forEach((day) => {
+      if (day[me.id] === "present") present++;
+      if (day[me.id] === "absent") absent++;
+    });
+    data = { student: me, marks, attendance: { present, absent } };
+  }
+  const st = data.student;
+  $("profileDetails").innerHTML = `
+    <div><b>Name</b> ${esc(st.name)}</div>
+    <div><b>Roll</b> ${esc(st.roll)}</div>
+    <div><b>Email</b> ${esc(st.email)}</div>
+    <div><b>Course</b> ${esc(st.course)}</div>
+    <div><b>Phone</b> ${esc(st.phone || "-")}</div>`;
+  const { present, absent } = data.attendance;
+  $("myPresent").textContent = present;
+  $("myAbsent").textContent = absent;
+  $("myAttendancePct").textContent = present + absent
+    ? Math.round((present / (present + absent)) * 100) + "%" : "-";
+  $("myMarksTable").innerHTML = data.marks.map((m) => `
+    <tr><td>${esc(m.subject)}</td><td>${esc(m.marks)} / ${esc(m.max_marks)}</td>
+    <td>${((m.marks / m.max_marks) * 100).toFixed(1)}%</td></tr>`).join("");
+  $("myMarksEmpty").hidden = data.marks.length > 0;
+}
+
 // ---------- Navigation ----------
 document.querySelectorAll(".nav-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -59,6 +182,7 @@ document.querySelectorAll(".nav-btn").forEach((btn) => {
     if (btn.dataset.page === "dashboard") loadStats();
     if (btn.dataset.page === "attendance") loadAttendance();
     if (btn.dataset.page === "marks") loadMarks();
+    if (btn.dataset.page === "profile") loadMyProfile();
   });
 });
 
@@ -98,6 +222,7 @@ $("studentForm").addEventListener("submit", async (e) => {
     name: $("name").value.trim(), roll: $("roll").value.trim(),
     email: $("email").value.trim(), course: $("course").value.trim(),
     phone: $("phone").value.trim(),
+    password: $("studentPassword").value.trim(),
   };
   const editId = $("editId").value;
   try {
@@ -108,9 +233,14 @@ $("studentForm").addEventListener("submit", async (e) => {
       if (students.some((s) => s.roll === data.roll && String(s.id) !== editId))
         throw new Error("Roll number already exists");
       if (editId) {
-        students = students.map((s) => (String(s.id) === editId ? { ...s, ...data } : s));
+        students = students.map((s) => {
+          if (String(s.id) !== editId) return s;
+          const updated = { ...s, ...data };
+          if (!data.password) updated.password = s.password || s.roll;
+          return updated;
+        });
       } else {
-        students.push({ id: Date.now(), ...data });
+        students.push({ id: Date.now(), ...data, password: data.password || data.roll });
       }
       LS.set("students", students);
     }
@@ -163,7 +293,14 @@ window.deleteStudent = async function (id) {
 
 $("exportBtn").addEventListener("click", async () => {
   if (await checkApi()) {
-    window.location.href = "/api/export";
+    const res = await fetch("/api/export", {
+      headers: { Authorization: "Bearer " + session.token },
+    });
+    if (!res.ok) return toast("⚠️ Export failed — admin login required");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(await res.blob());
+    a.download = "students.csv";
+    a.click();
     return;
   }
   const rows = [["ID", "Name", "Roll", "Email", "Course", "Phone"],
@@ -338,12 +475,20 @@ $("settingsForm").addEventListener("submit", async (e) => {
     academic_year: $("setYear").value.trim(),
     theme: $("setTheme").value,
   };
+  const newAdminPassword = $("setAdminPassword").value.trim();
+  if (newAdminPassword && newAdminPassword.length < 6)
+    return toast("⚠️ Admin password kam se kam 6 characters ka ho");
   try {
     if (await checkApi()) {
-      await api("/api/settings", { method: "PUT", body: JSON.stringify(settings) });
+      await api("/api/settings", {
+        method: "PUT",
+        body: JSON.stringify({ ...settings, admin_password: newAdminPassword }),
+      });
     } else {
       LS.set("settings", settings);
+      if (newAdminPassword) LS.set("admin_password", newAdminPassword);
     }
+    $("setAdminPassword").value = "";
     applySettings(settings);
     toast("Settings saved ⚙️✅");
   } catch (err) {
@@ -353,7 +498,16 @@ $("settingsForm").addEventListener("submit", async (e) => {
 
 // ---------- Init ----------
 (async function init() {
-  await loadStudents();
-  await loadSettings();
-  await loadStats();
+  setLoginRole("admin");
+  if (session) {
+    try {
+      await enterApp();
+      return;
+    } catch {
+      session = null;
+      sessionStorage.removeItem("sms_session");
+    }
+  }
+  $("loginScreen").hidden = false;
+  $("appLayout").hidden = true;
 })();

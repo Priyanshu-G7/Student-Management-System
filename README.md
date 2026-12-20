@@ -14,9 +14,24 @@ and an HTML/CSS/JavaScript frontend connected to the API.
 - **Students** — add, **edit**, delete, live search, export to CSV
 - **Attendance** — mark present/absent for any date and save
 - **Marks** — record subject marks per student with percentage
-- **Settings** — institute name, academic year, light/dark theme (saved and applied instantly)
+- **Admin & Student Login** — separate logins with role-based access (see below)
+- **Settings** — institute name, academic year, light/dark theme, change admin password
 - Validation: required fields, email format, unique roll number, marks range
 - Safe rendering (no XSS) and parameterized SQL queries
+
+## Login
+
+The app opens with a login screen — choose the **Admin** or **Student** tab.
+
+| Role | Username | Password |
+|------|----------|----------|
+| **Admin** | `admin` | `admin123` (default — change it in **Settings → Change Admin Password**) |
+| **Student** | Roll number | Password set by admin when adding the student; if left blank, the password is the **roll number** itself |
+
+- **Admin** sees everything: dashboard, students (add/edit/delete), attendance, marks, settings, CSV export.
+- **Student** sees only **My Profile**: own details, attendance (present/absent counts and %), and own marks with percentage.
+- Passwords are stored hashed (salted PBKDF2) in the backend and never returned by the API.
+- Admin API endpoints require a login token (`Authorization: Bearer <token>` from `POST /api/login`).
 
 ## Tech Stack
 
@@ -38,7 +53,7 @@ The SQLite database (`students.db`) is created automatically.
 ```
 Student-Management-System/
 ├── main.py       # Flask backend + REST API + SQLite
-├── index.html    # Frontend pages (Dashboard, Students, Attendance, Marks, Settings)
+├── index.html    # Frontend pages (Login, Dashboard, Students, Attendance, Marks, Settings, My Profile)
 ├── style.css     # Styling with light/dark theme
 ├── script.js     # Frontend logic connected to the API
 └── README.md
@@ -48,6 +63,8 @@ Student-Management-System/
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
+| POST | `/api/login` | Login as admin or student, returns token |
+| GET | `/api/me` | Logged-in student's profile, marks, attendance |
 | GET | `/api/students` | List / search students |
 | POST | `/api/students` | Add a student |
 | PUT | `/api/students/<id>` | Edit a student |

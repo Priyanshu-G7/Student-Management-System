@@ -6,7 +6,8 @@ A complete student records web app:
 - Students: add, edit, delete, search, filter by course
 - Attendance: mark present/absent per day
 - Marks: record subject marks per student
-- Settings: institute name, theme, academic year
+- Settings: institute name, theme, academic year, admin password
+- Login: Admin (admin / admin123 by default) and Student (roll number + password)
 - Dashboard with live statistics
 - Export students to CSV
 
@@ -20,10 +21,14 @@ Then open http://127.0.0.1:5000
 """
 
 import csv
+import hashlib
+import hmac
 import io
 import os
 import re
+import secrets
 import sqlite3
+from functools import wraps
 
 from flask import Flask, Response, jsonify, request, send_from_directory
 
@@ -50,6 +55,7 @@ def init_db():
             email TEXT NOT NULL,
             course TEXT NOT NULL,
             phone TEXT DEFAULT '',
+            password TEXT DEFAULT '',
             created_at TEXT DEFAULT CURRENT_TIMESTAMP
         );
         CREATE TABLE IF NOT EXISTS attendance (
@@ -76,8 +82,60 @@ def init_db():
             ('academic_year', '2026-27');
         """
     )
+    # Migration for older databases without the password column
+    cols = [r["name"] for r in conn.execute("PRAGMA table_info(students)")]
+    if "password" not in cols:
+        conn.execute("ALTER TABLE students ADD COLUMN password TEXT DEFAULT ''")
+    # Default admin password hash (admin123), only if not already set
+    conn.execute(
+        "INSERT OR IGNORE INTO settings (key, value) VALUES ('admin_password_hash', ?)",
+        (hash_password("admin123"),),
+    )
     conn.commit()
     conn.close()
+
+
+# ---------------- Auth helpers ----------------
+
+def hash_password(password):
+    salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 100_000)
+    return f"{salt}${digest.hex()}"
+
+
+def verify_password(password, stored):
+    if not stored or "$" not in stored:
+        return False
+    salt, expected = stored.split("$", 1)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 100_000)
+    return hmac.compare_digest(digest.hex(), expected)
+
+
+# In-memory token store: token -> {"role": "admin"} or {"role": "student", "student_id": id}
+TOKENS = {}
+
+
+def current_auth():
+    header = request.headers.get("Authorization", "")
+    if header.startswith("Bearer "):
+        return TOKENS.get(header[7:].strip())
+    return None
+
+
+def admin_required(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        auth = current_auth()
+        if not auth or auth.get("role") != "admin":
+            return jsonify({"error": "Admin login required"}), 401
+        return fn(*args, **kwargs)
+    return wrapper
+
+
+def public_student(row):
+    data = dict(row)
+    data.pop("password", None)
+    return data
 
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -95,6 +153,78 @@ def validate_student(data):
 @app.route("/")
 def home():
     return send_from_directory(BASE_DIR, "index.html")
+
+
+# ---------------- Login API ----------------
+
+@app.route("/api/login", methods=["POST"])
+def login():
+    data = request.get_json(force=True)
+    role = data.get("role")
+    password = str(data.get("password", ""))
+    if role == "admin":
+        username = str(data.get("username", "")).strip()
+        conn = get_db()
+        row = conn.execute(
+            "SELECT value FROM settings WHERE key = 'admin_password_hash'"
+        ).fetchone()
+        conn.close()
+        if username != "admin" or not row or not verify_password(password, row["value"]):
+            return jsonify({"error": "Invalid admin username or password"}), 401
+        token = secrets.token_hex(24)
+        TOKENS[token] = {"role": "admin"}
+        return jsonify({"token": token, "role": "admin"})
+    if role == "student":
+        roll = str(data.get("roll", data.get("username", ""))).strip()
+        conn = get_db()
+        student = conn.execute(
+            "SELECT * FROM students WHERE roll = ?", (roll,)
+        ).fetchone()
+        conn.close()
+        if not student or not verify_password(password, student["password"]):
+            return jsonify({"error": "Invalid roll number or password"}), 401
+        token = secrets.token_hex(24)
+        TOKENS[token] = {"role": "student", "student_id": student["id"]}
+        return jsonify(
+            {"token": token, "role": "student", "student": public_student(student)}
+        )
+    return jsonify({"error": "Role must be admin or student"}), 400
+
+
+@app.route("/api/me", methods=["GET"])
+def me():
+    auth = current_auth()
+    if not auth or auth.get("role") != "student":
+        return jsonify({"error": "Student login required"}), 401
+    conn = get_db()
+    student = conn.execute(
+        "SELECT * FROM students WHERE id = ?", (auth["student_id"],)
+    ).fetchone()
+    if not student:
+        conn.close()
+        return jsonify({"error": "Student not found"}), 404
+    marks = conn.execute(
+        "SELECT id, subject, marks, max_marks FROM marks WHERE student_id = ? ORDER BY subject",
+        (auth["student_id"],),
+    ).fetchall()
+    attendance = conn.execute(
+        """SELECT
+             SUM(CASE WHEN status='present' THEN 1 ELSE 0 END) AS present,
+             SUM(CASE WHEN status='absent' THEN 1 ELSE 0 END) AS absent
+           FROM attendance WHERE student_id = ?""",
+        (auth["student_id"],),
+    ).fetchone()
+    conn.close()
+    return jsonify(
+        {
+            "student": public_student(student),
+            "marks": [dict(m) for m in marks],
+            "attendance": {
+                "present": attendance["present"] or 0,
+                "absent": attendance["absent"] or 0,
+            },
+        }
+    )
 
 
 # ---------------- Students API ----------------
@@ -116,10 +246,11 @@ def list_students():
     conn = get_db()
     rows = conn.execute(query, params).fetchall()
     conn.close()
-    return jsonify([dict(r) for r in rows])
+    return jsonify([public_student(r) for r in rows])
 
 
 @app.route("/api/students", methods=["POST"])
+@admin_required
 def add_student():
     data = request.get_json(force=True)
     error = validate_student(data)
@@ -127,14 +258,16 @@ def add_student():
         return jsonify({"error": error}), 400
     conn = get_db()
     try:
+        password = str(data.get("password", "")).strip() or data["roll"].strip()
         cur = conn.execute(
-            "INSERT INTO students (name, roll, email, course, phone) VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO students (name, roll, email, course, phone, password) VALUES (?, ?, ?, ?, ?, ?)",
             (
                 data["name"].strip(),
                 data["roll"].strip(),
                 data["email"].strip(),
                 data["course"].strip(),
                 str(data.get("phone", "")).strip(),
+                hash_password(password),
             ),
         )
         conn.commit()
@@ -145,10 +278,11 @@ def add_student():
         "SELECT * FROM students WHERE id = ?", (cur.lastrowid,)
     ).fetchone()
     conn.close()
-    return jsonify(dict(student)), 201
+    return jsonify(public_student(student)), 201
 
 
 @app.route("/api/students/<int:student_id>", methods=["PUT"])
+@admin_required
 def edit_student(student_id):
     data = request.get_json(force=True)
     error = validate_student(data)
@@ -172,6 +306,12 @@ def edit_student(student_id):
                 student_id,
             ),
         )
+        new_password = str(data.get("password", "")).strip()
+        if new_password:
+            conn.execute(
+                "UPDATE students SET password=? WHERE id=?",
+                (hash_password(new_password), student_id),
+            )
         conn.commit()
     except sqlite3.IntegrityError:
         conn.close()
@@ -180,10 +320,11 @@ def edit_student(student_id):
         "SELECT * FROM students WHERE id = ?", (student_id,)
     ).fetchone()
     conn.close()
-    return jsonify(dict(student))
+    return jsonify(public_student(student))
 
 
 @app.route("/api/students/<int:student_id>", methods=["DELETE"])
+@admin_required
 def delete_student(student_id):
     conn = get_db()
     cur = conn.execute("DELETE FROM students WHERE id = ?", (student_id,))
@@ -214,6 +355,7 @@ def get_attendance():
 
 
 @app.route("/api/attendance", methods=["POST"])
+@admin_required
 def save_attendance():
     data = request.get_json(force=True)
     date = data.get("date")
@@ -248,6 +390,7 @@ def list_marks():
 
 
 @app.route("/api/marks", methods=["POST"])
+@admin_required
 def add_marks():
     data = request.get_json(force=True)
     if not data.get("student_id") or not str(data.get("subject", "")).strip():
@@ -270,6 +413,7 @@ def add_marks():
 
 
 @app.route("/api/marks/<int:mark_id>", methods=["DELETE"])
+@admin_required
 def delete_marks(mark_id):
     conn = get_db()
     cur = conn.execute("DELETE FROM marks WHERE id = ?", (mark_id,))
@@ -285,16 +429,29 @@ def delete_marks(mark_id):
 @app.route("/api/settings", methods=["GET"])
 def get_settings():
     conn = get_db()
-    rows = conn.execute("SELECT key, value FROM settings").fetchall()
+    rows = conn.execute(
+        "SELECT key, value FROM settings WHERE key != 'admin_password_hash'"
+    ).fetchall()
     conn.close()
     return jsonify({r["key"]: r["value"] for r in rows})
 
 
 @app.route("/api/settings", methods=["PUT"])
+@admin_required
 def save_settings():
     data = request.get_json(force=True)
     allowed = {"institute_name", "theme", "academic_year"}
     conn = get_db()
+    new_admin_password = str(data.get("admin_password", "")).strip()
+    if new_admin_password:
+        if len(new_admin_password) < 6:
+            conn.close()
+            return jsonify({"error": "Admin password must be at least 6 characters"}), 400
+        conn.execute(
+            """INSERT INTO settings (key, value) VALUES ('admin_password_hash', ?)
+               ON CONFLICT(key) DO UPDATE SET value = excluded.value""",
+            (hash_password(new_admin_password),),
+        )
     for key, value in data.items():
         if key in allowed:
             conn.execute(
@@ -327,6 +484,7 @@ def stats():
 
 
 @app.route("/api/export", methods=["GET"])
+@admin_required
 def export_csv():
     conn = get_db()
     rows = conn.execute(
