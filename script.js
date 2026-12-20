@@ -6,7 +6,9 @@ const $ = (id) => document.getElementById(id);
 let students = [];
 let apiAvailable = null;
 let session = null; // {token, role, student?}
-try { session = JSON.parse(sessionStorage.getItem("sms_session")); } catch { session = null; }
+// Login screen always comes first when the app opens:
+// the session is kept in memory only, never restored on reload.
+try { sessionStorage.removeItem("sms_session"); } catch {}
 
 function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, (c) => ({
@@ -95,7 +97,6 @@ $("loginForm").addEventListener("submit", async (e) => {
         session = { token: "demo-student", role: "student", student: safe };
       }
     }
-    sessionStorage.setItem("sms_session", JSON.stringify(session));
     $("loginPassword").value = "";
     await enterApp();
   } catch (err) {
