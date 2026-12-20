@@ -1,95 +1,120 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Student Management System</title>
-    <link rel="stylesheet" href="style.css">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Student Management System — Priyanshu Kumar</title>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
+<div class="layout">
+  <aside class="sidebar">
+    <h1>🎓 <span id="instituteName">My Institute</span></h1>
+    <p class="subtitle">Student Management System</p>
+    <nav>
+      <button class="nav-btn active" data-page="dashboard">📊 Dashboard</button>
+      <button class="nav-btn" data-page="students">👥 Students</button>
+      <button class="nav-btn" data-page="attendance">✅ Attendance</button>
+      <button class="nav-btn" data-page="marks">📝 Marks</button>
+      <button class="nav-btn" data-page="settings">⚙️ Settings</button>
+    </nav>
+    <p class="credit">By Priyanshu Kumar<br><span id="academicYear"></span></p>
+  </aside>
 
-    <div class="sidebar">
-        <h2>SMS Portal</h2>
+  <main class="content">
+    <!-- Dashboard -->
+    <section id="page-dashboard" class="page active">
+      <h2>Dashboard</h2>
+      <div class="cards">
+        <div class="card"><h3 id="statTotal">0</h3><p>Total Students</p></div>
+        <div class="card"><h3 id="statCourses">0</h3><p>Total Courses</p></div>
+        <div class="card"><h3 id="statPresent">0</h3><p>Present Today</p></div>
+      </div>
+      <p class="hint">Use the menu to manage students, attendance, marks and settings.</p>
+    </section>
 
-        <ul>
-            <li class="active">Dashboard</li>
-            <li>Students</li>
-            <li>Attendance</li>
-            <li>Marks</li>
-            <li>Settings</li>
-        </ul>
-    </div>
+    <!-- Students -->
+    <section id="page-students" class="page">
+      <h2>Students</h2>
+      <form id="studentForm" class="form">
+        <input type="hidden" id="editId">
+        <input id="name" placeholder="Full name" required>
+        <input id="roll" placeholder="Roll number" required>
+        <input id="email" type="email" placeholder="Email" required>
+        <input id="course" placeholder="Course (e.g. B.Tech IT)" required>
+        <input id="phone" placeholder="Phone (optional)">
+        <button type="submit" id="submitBtn">Add Student</button>
+        <button type="button" id="cancelEdit" class="secondary" hidden>Cancel Edit</button>
+      </form>
+      <div class="toolbar">
+        <input id="search" placeholder="🔍 Search by name, roll or email...">
+        <button id="exportBtn" class="secondary">⬇ Export CSV</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Name</th><th>Roll</th><th>Email</th><th>Course</th><th>Phone</th><th>Actions</th></tr></thead>
+          <tbody id="studentTable"></tbody>
+        </table>
+      </div>
+      <p id="emptyMsg" class="hint" hidden>No students found. Add your first student above.</p>
+    </section>
 
-    <div class="main-content">
+    <!-- Attendance -->
+    <section id="page-attendance" class="page">
+      <h2>Attendance</h2>
+      <div class="toolbar">
+        <label>Date: <input type="date" id="attendanceDate"></label>
+        <button id="saveAttendance">Save Attendance</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Name</th><th>Roll</th><th>Course</th><th>Status</th></tr></thead>
+          <tbody id="attendanceTable"></tbody>
+        </table>
+      </div>
+    </section>
 
-        <header>
-            <h1>Student Management System</h1>
-            <p>Welcome, Admin!</p>
-        </header>
+    <!-- Marks -->
+    <section id="page-marks" class="page">
+      <h2>Marks</h2>
+      <form id="marksForm" class="form">
+        <select id="marksStudent" required></select>
+        <input id="marksSubject" placeholder="Subject" required>
+        <input id="marksValue" type="number" min="0" step="any" placeholder="Marks" required>
+        <input id="marksMax" type="number" min="1" step="any" placeholder="Max marks" value="100" required>
+        <button type="submit">Add Marks</button>
+      </form>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Student</th><th>Roll</th><th>Subject</th><th>Marks</th><th>%</th><th>Actions</th></tr></thead>
+          <tbody id="marksTable"></tbody>
+        </table>
+      </div>
+    </section>
 
-        <section class="cards">
-
-            <div class="card">
-                <h3>Total Students</h3>
-                <h2 id="totalStudents">0</h2>
-            </div>
-
-            <div class="card">
-                <h3>Present Today</h3>
-                <h2>0</h2>
-            </div>
-
-            <div class="card">
-                <h3>Total Courses</h3>
-                <h2>5</h2>
-            </div>
-
-        </section>
-
-        <section class="student-section">
-            <h2>Add New Student</h2>
-
-            <form id="studentForm">
-                <input type="text" id="name"
-                    placeholder="Student Name" required>
-
-                <input type="text" id="roll"
-                    placeholder="Roll Number" required>
-
-                <input type="email" id="email"
-                    placeholder="Email Address" required>
-
-                <input type="text" id="course"
-                    placeholder="Course Name" required>
-
-                <button type="submit">Add Student</button>
-            </form>
-        </section>
-
-        <section class="student-section">
-            <h2>Student Records</h2>
-
-            <input type="text" id="search"
-                placeholder="Search Student...">
-
-            <table>
-                <thead>
-                    <tr>
-                        <th>Name</th>
-                        <th>Roll No.</th>
-                        <th>Email</th>
-                        <th>Course</th>
-                        <th>Action</th>
-                    </tr>
-                </thead>
-
-                <tbody id="studentList"></tbody>
-            </table>
-        </section>
-
-    </div>
-
-    <script src="script.js"></script>
+    <!-- Settings -->
+    <section id="page-settings" class="page">
+      <h2>Settings</h2>
+      <form id="settingsForm" class="form column">
+        <label>Institute Name
+          <input id="setInstitute" placeholder="Institute name">
+        </label>
+        <label>Academic Year
+          <input id="setYear" placeholder="e.g. 2026-27">
+        </label>
+        <label>Theme
+          <select id="setTheme">
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
+        <button type="submit">Save Settings</button>
+      </form>
+      <p class="hint">Settings are saved and applied immediately.</p>
+    </section>
+  </main>
+</div>
+<div id="toast" class="toast" hidden></div>
+<script src="script.js"></script>
 </body>
 </html>

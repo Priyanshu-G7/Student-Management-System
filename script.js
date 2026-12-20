@@ -1,165 +1,359 @@
+// Student Management System — frontend logic
+// Connected to the Flask API when available; falls back to localStorage
+// demo mode when opened as a static site (e.g. GitHub Pages).
 
-// Student Management System
+const $ = (id) => document.getElementById(id);
+let students = [];
+let apiAvailable = null;
 
-let students = JSON.parse(localStorage.getItem("students")) || [];
-
-const studentForm = document.getElementById("studentForm");
-const studentList = document.getElementById("studentList");
-const totalStudents = document.getElementById("totalStudents");
-const searchInput = document.getElementById("search");
-
-let editIndex = -1;
-
-// Save Data
-function saveStudents() {
-    localStorage.setItem("students", JSON.stringify(students));
+function esc(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[c]));
 }
 
-// Display Students
-function displayStudents(data = students) {
-
-    studentList.innerHTML = "";
-
-    data.forEach((student) => {
-
-        const row = document.createElement("tr");
-
-        const nameCell = document.createElement("td");
-        nameCell.textContent = student.name;
-
-        const rollCell = document.createElement("td");
-        rollCell.textContent = student.roll;
-
-        const emailCell = document.createElement("td");
-        emailCell.textContent = student.email;
-
-        const courseCell = document.createElement("td");
-        courseCell.textContent = student.course;
-
-        const actionCell = document.createElement("td");
-
-        const editButton = document.createElement("button");
-        editButton.textContent = "Edit";
-        editButton.style.marginRight = "5px";
-        editButton.onclick = () => editStudent(student.roll);
-
-        const deleteButton = document.createElement("button");
-        deleteButton.textContent = "Delete";
-        deleteButton.style.background = "#dc2626";
-        deleteButton.onclick = () => deleteStudent(student.roll);
-
-        actionCell.append(editButton, deleteButton);
-
-        row.append(
-            nameCell,
-            rollCell,
-            emailCell,
-            courseCell,
-            actionCell
-        );
-
-        studentList.appendChild(row);
-    });
-
-    totalStudents.textContent = students.length;
+function toast(msg) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.hidden = false;
+  setTimeout(() => (t.hidden = true), 2600);
 }
 
-// Add or Update Student
-studentForm.addEventListener("submit", function(event) {
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    headers: { "Content-Type": "application/json" },
+    ...options,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "Something went wrong");
+  return data;
+}
 
-    event.preventDefault();
+// ---------- localStorage demo fallback ----------
+const LS = {
+  get(key, fallback) {
+    try { return JSON.parse(localStorage.getItem("sms_" + key)) ?? fallback; }
+    catch { return fallback; }
+  },
+  set(key, value) { localStorage.setItem("sms_" + key, JSON.stringify(value)); },
+};
 
-    const name = document.getElementById("name").value.trim();
-    const roll = document.getElementById("roll").value.trim();
-    const email = document.getElementById("email").value.trim();
-    const course = document.getElementById("course").value.trim();
+async function checkApi() {
+  if (apiAvailable !== null) return apiAvailable;
+  try {
+    await api("/api/stats");
+    apiAvailable = true;
+  } catch {
+    apiAvailable = false;
+  }
+  return apiAvailable;
+}
 
-    if (!name || !roll || !email || !course) {
-        alert("Please fill all fields!");
-        return;
-    }
+// ---------- Navigation ----------
+document.querySelectorAll(".nav-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
+    document.querySelectorAll(".page").forEach((p) => p.classList.remove("active"));
+    btn.classList.add("active");
+    $("page-" + btn.dataset.page).classList.add("active");
+    if (btn.dataset.page === "dashboard") loadStats();
+    if (btn.dataset.page === "attendance") loadAttendance();
+    if (btn.dataset.page === "marks") loadMarks();
+  });
+});
 
-    const duplicate = students.some((student, index) =>
-        student.roll === roll && index !== editIndex
-    );
+// ---------- Students ----------
+async function loadStudents() {
+  if (await checkApi()) {
+    students = await api("/api/students");
+  } else {
+    students = LS.get("students", []);
+  }
+  renderStudents();
+  renderMarksStudentOptions();
+}
 
-    if (duplicate) {
-        alert("This Roll Number already exists!");
-        return;
-    }
+function renderStudents() {
+  const q = $("search").value.trim().toLowerCase();
+  const filtered = students.filter((s) =>
+    [s.name, s.roll, s.email, s.course].join(" ").toLowerCase().includes(q)
+  );
+  $("studentTable").innerHTML = filtered.map((s) => `
+    <tr>
+      <td>${esc(s.name)}</td><td>${esc(s.roll)}</td><td>${esc(s.email)}</td>
+      <td>${esc(s.course)}</td><td>${esc(s.phone || "-")}</td>
+      <td>
+        <button class="edit" onclick="editStudent(${s.id})">✏️ Edit</button>
+        <button class="danger" onclick="deleteStudent(${s.id})">🗑 Delete</button>
+      </td>
+    </tr>`).join("");
+  $("emptyMsg").hidden = filtered.length > 0;
+}
 
-    const studentData = {
-        name,
-        roll,
-        email,
-        course
-    };
+$("search").addEventListener("input", renderStudents);
 
-    if (editIndex === -1) {
-        students.push(studentData);
-        alert("Student Added Successfully!");
+$("studentForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const data = {
+    name: $("name").value.trim(), roll: $("roll").value.trim(),
+    email: $("email").value.trim(), course: $("course").value.trim(),
+    phone: $("phone").value.trim(),
+  };
+  const editId = $("editId").value;
+  try {
+    if (await checkApi()) {
+      if (editId) await api(`/api/students/${editId}`, { method: "PUT", body: JSON.stringify(data) });
+      else await api("/api/students", { method: "POST", body: JSON.stringify(data) });
     } else {
-        students[editIndex] = studentData;
-        alert("Student Updated Successfully!");
-        editIndex = -1;
+      if (students.some((s) => s.roll === data.roll && String(s.id) !== editId))
+        throw new Error("Roll number already exists");
+      if (editId) {
+        students = students.map((s) => (String(s.id) === editId ? { ...s, ...data } : s));
+      } else {
+        students.push({ id: Date.now(), ...data });
+      }
+      LS.set("students", students);
     }
-
-    saveStudents();
-    displayStudents();
-    studentForm.reset();
+    toast(editId ? "Student updated ✅" : "Student added ✅");
+    resetStudentForm();
+    await loadStudents();
+    loadStats();
+  } catch (err) {
+    toast("⚠️ " + err.message);
+  }
 });
 
-// Edit Student
-function editStudent(roll) {
+function resetStudentForm() {
+  $("studentForm").reset();
+  $("editId").value = "";
+  $("submitBtn").textContent = "Add Student";
+  $("cancelEdit").hidden = true;
+}
 
-    const index = students.findIndex(s => s.roll === roll);
+window.editStudent = function (id) {
+  const s = students.find((x) => x.id === id);
+  if (!s) return;
+  $("editId").value = s.id;
+  $("name").value = s.name; $("roll").value = s.roll;
+  $("email").value = s.email; $("course").value = s.course;
+  $("phone").value = s.phone || "";
+  $("submitBtn").textContent = "Save Changes";
+  $("cancelEdit").hidden = false;
+  window.scrollTo({ top: 0, behavior: "smooth" });
+};
 
-    if (index === -1) return;
+$("cancelEdit").addEventListener("click", resetStudentForm);
 
-    const student = students[index];
+window.deleteStudent = async function (id) {
+  const s = students.find((x) => x.id === id);
+  if (!confirm(`Delete ${s ? s.name : "this student"}?`)) return;
+  try {
+    if (await checkApi()) await api(`/api/students/${id}`, { method: "DELETE" });
+    else {
+      students = students.filter((x) => x.id !== id);
+      LS.set("students", students);
+    }
+    toast("Student deleted 🗑");
+    await loadStudents();
+    loadStats();
+  } catch (err) {
+    toast("⚠️ " + err.message);
+  }
+};
 
-    document.getElementById("name").value = student.name;
-    document.getElementById("roll").value = student.roll;
-    document.getElementById("email").value = student.email;
-    document.getElementById("course").value = student.course;
+$("exportBtn").addEventListener("click", async () => {
+  if (await checkApi()) {
+    window.location.href = "/api/export";
+    return;
+  }
+  const rows = [["ID", "Name", "Roll", "Email", "Course", "Phone"],
+    ...students.map((s) => [s.id, s.name, s.roll, s.email, s.course, s.phone || ""])];
+  const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+  a.download = "students.csv";
+  a.click();
+});
 
-    editIndex = index;
+// ---------- Dashboard ----------
+async function loadStats() {
+  let stats;
+  if (await checkApi()) {
+    stats = await api("/api/stats");
+  } else {
+    const today = new Date().toISOString().slice(0, 10);
+    const att = LS.get("attendance", {})[today] || {};
+    stats = {
+      total_students: students.length,
+      total_courses: new Set(students.map((s) => s.course)).size,
+      present_today: Object.values(att).filter((v) => v === "present").length,
+    };
+  }
+  $("statTotal").textContent = stats.total_students;
+  $("statCourses").textContent = stats.total_courses;
+  $("statPresent").textContent = stats.present_today;
+}
 
-    document.querySelector(".student-section").scrollIntoView({
-        behavior: "smooth"
+// ---------- Attendance ----------
+$("attendanceDate").value = new Date().toISOString().slice(0, 10);
+$("attendanceDate").addEventListener("change", loadAttendance);
+
+async function loadAttendance() {
+  const date = $("attendanceDate").value;
+  let rows;
+  if (await checkApi()) {
+    rows = await api(`/api/attendance?date=${date}`);
+  } else {
+    const att = LS.get("attendance", {})[date] || {};
+    rows = students.map((s) => ({ ...s, status: att[s.id] || null }));
+  }
+  $("attendanceTable").innerHTML = rows.map((s) => `
+    <tr>
+      <td>${esc(s.name)}</td><td>${esc(s.roll)}</td><td>${esc(s.course)}</td>
+      <td>
+        <button class="status-btn ${s.status === "present" ? "present" : ""}"
+          onclick="markStatus(this, ${s.id}, 'present')">Present</button>
+        <button class="status-btn ${s.status === "absent" ? "absent" : ""}"
+          onclick="markStatus(this, ${s.id}, 'absent')">Absent</button>
+      </td>
+    </tr>`).join("") || `<tr><td colspan="4">No students yet.</td></tr>`;
+}
+
+const attendanceDraft = {};
+window.markStatus = function (btn, studentId, status) {
+  attendanceDraft[studentId] = status;
+  const cell = btn.parentElement;
+  cell.querySelectorAll(".status-btn").forEach((b) => b.classList.remove("present", "absent"));
+  btn.classList.add(status);
+};
+
+$("saveAttendance").addEventListener("click", async () => {
+  const date = $("attendanceDate").value;
+  const records = Object.entries(attendanceDraft).map(([student_id, status]) => ({
+    student_id: Number(student_id), status,
+  }));
+  if (!records.length) return toast("Pehle present/absent mark karo");
+  try {
+    if (await checkApi()) {
+      await api("/api/attendance", { method: "POST", body: JSON.stringify({ date, records }) });
+    } else {
+      const all = LS.get("attendance", {});
+      all[date] = { ...(all[date] || {}), ...attendanceDraft };
+      LS.set("attendance", all);
+    }
+    toast("Attendance saved ✅");
+    loadStats();
+  } catch (err) {
+    toast("⚠️ " + err.message);
+  }
+});
+
+// ---------- Marks ----------
+function renderMarksStudentOptions() {
+  $("marksStudent").innerHTML = students.length
+    ? students.map((s) => `<option value="${s.id}">${esc(s.name)} (${esc(s.roll)})</option>`).join("")
+    : `<option value="">No students</option>`;
+}
+
+async function loadMarks() {
+  let rows;
+  if (await checkApi()) {
+    rows = await api("/api/marks");
+  } else {
+    rows = LS.get("marks", []).map((m) => {
+      const s = students.find((x) => x.id === m.student_id) || {};
+      return { ...m, name: s.name || "?", roll: s.roll || "?" };
     });
+  }
+  $("marksTable").innerHTML = rows.map((m) => `
+    <tr>
+      <td>${esc(m.name)}</td><td>${esc(m.roll)}</td><td>${esc(m.subject)}</td>
+      <td>${esc(m.marks)} / ${esc(m.max_marks)}</td>
+      <td>${((m.marks / m.max_marks) * 100).toFixed(1)}%</td>
+      <td><button class="danger" onclick="deleteMarks(${m.id})">🗑 Delete</button></td>
+    </tr>`).join("") || `<tr><td colspan="6">No marks records yet.</td></tr>`;
 }
 
-// Delete Student
-function deleteStudent(roll) {
-
-    if (confirm("Are you sure you want to delete this student?")) {
-
-        students = students.filter(student => student.roll !== roll);
-
-        saveStudents();
-        displayStudents();
-
-        alert("Student Deleted Successfully!");
+$("marksForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const data = {
+    student_id: Number($("marksStudent").value),
+    subject: $("marksSubject").value.trim(),
+    marks: Number($("marksValue").value),
+    max_marks: Number($("marksMax").value),
+  };
+  if (data.marks < 0 || data.marks > data.max_marks)
+    return toast("⚠️ Marks max marks se zyada nahi ho sakte");
+  try {
+    if (await checkApi()) {
+      await api("/api/marks", { method: "POST", body: JSON.stringify(data) });
+    } else {
+      const marks = LS.get("marks", []);
+      marks.push({ id: Date.now(), ...data });
+      LS.set("marks", marks);
     }
-}
-
-// Search Student
-searchInput.addEventListener("input", function() {
-
-    const searchText = this.value.toLowerCase();
-
-    const filteredStudents = students.filter(student =>
-
-        student.name.toLowerCase().includes(searchText) ||
-        student.roll.toLowerCase().includes(searchText) ||
-        student.email.toLowerCase().includes(searchText) ||
-        student.course.toLowerCase().includes(searchText)
-
-    );
-
-    displayStudents(filteredStudents);
+    toast("Marks added ✅");
+    $("marksForm").reset();
+    $("marksMax").value = 100;
+    loadMarks();
+  } catch (err) {
+    toast("⚠️ " + err.message);
+  }
 });
 
-// Initial Display
-displayStudents();
+window.deleteMarks = async function (id) {
+  if (!confirm("Delete this marks record?")) return;
+  try {
+    if (await checkApi()) await api(`/api/marks/${id}`, { method: "DELETE" });
+    else LS.set("marks", LS.get("marks", []).filter((m) => m.id !== id));
+    toast("Marks deleted 🗑");
+    loadMarks();
+  } catch (err) {
+    toast("⚠️ " + err.message);
+  }
+};
+
+// ---------- Settings ----------
+async function loadSettings() {
+  let settings;
+  if (await checkApi()) settings = await api("/api/settings");
+  else settings = LS.get("settings", { institute_name: "My Institute", theme: "light", academic_year: "2026-27" });
+  applySettings(settings);
+  $("setInstitute").value = settings.institute_name || "";
+  $("setYear").value = settings.academic_year || "";
+  $("setTheme").value = settings.theme || "light";
+}
+
+function applySettings(settings) {
+  $("instituteName").textContent = settings.institute_name || "My Institute";
+  $("academicYear").textContent = settings.academic_year ? "Academic Year " + settings.academic_year : "";
+  document.body.classList.toggle("dark", settings.theme === "dark");
+  document.title = `${settings.institute_name || "Student"} — Student Management System`;
+}
+
+$("settingsForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const settings = {
+    institute_name: $("setInstitute").value.trim() || "My Institute",
+    academic_year: $("setYear").value.trim(),
+    theme: $("setTheme").value,
+  };
+  try {
+    if (await checkApi()) {
+      await api("/api/settings", { method: "PUT", body: JSON.stringify(settings) });
+    } else {
+      LS.set("settings", settings);
+    }
+    applySettings(settings);
+    toast("Settings saved ⚙️✅");
+  } catch (err) {
+    toast("⚠️ " + err.message);
+  }
+});
+
+// ---------- Init ----------
+(async function init() {
+  await loadStudents();
+  await loadSettings();
+  await loadStats();
+})();
